@@ -29,6 +29,8 @@ function fit() {
 }
 let arenaCache = {};
 addEventListener('resize', fit);
+addEventListener('orientationchange', () => setTimeout(fit, 250));
+document.addEventListener('fullscreenchange', () => setTimeout(fit, 100));
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -63,13 +65,40 @@ function faceHTML(f) {
     : `<div class="head" style="border-color:${f.color};background:linear-gradient(135deg,${f.color},#120c2b)">${initials(f.name)}</div>`;
 }
 
-// Sound: tiny synthesised effects, no files needed
-let audio = null, muted = false;
+// Sound: tiny synthesised effects, no files needed.
+// Phones only allow sound after a tap, so the first touch "unlocks" it.
+// On iPhones a short silent clip is also played, which lets the game's
+// sound play even when the ringer's silent switch is on.
+let audio = null, muted = false, silentClip = null;
 try { muted = localStorage.getItem('ff-muted') === '1'; } catch (e) {}
+function silentWavURL() {
+  const n = 800, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true);
+  v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+function unlockAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state !== 'running') audio.resume();
+    const s = audio.createBufferSource(); s.buffer = audio.createBuffer(1, 1, 22050); s.connect(audio.destination); s.start(0);
+  } catch (e) {}
+  try {
+    if (!silentClip) { silentClip = new Audio(silentWavURL()); silentClip.setAttribute('playsinline', ''); }
+    if (silentClip.paused) silentClip.play().catch(() => {});
+  } catch (e) {}
+}
+['pointerdown', 'touchend', 'keydown', 'click'].forEach(ev => addEventListener(ev, unlockAudio, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audio && audio.state !== 'running') audio.resume().catch(() => {}); });
+window.__ffAudio = () => audio ? audio.state : 'not started';
 function sfx(type) {
   if (muted) return;
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state !== 'running') audio.resume().catch(() => {});
     const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
     o.connect(g); g.connect(audio.destination);
     const set = { punch: [180, 60, .09, 'square', .18], kick: [120, 40, .14, 'square', .2], block: [900, 600, .05, 'triangle', .12],
@@ -77,7 +106,7 @@ function sfx(type) {
       round: [440, 880, .25, 'triangle', .14], whoosh: [300, 150, .08, 'sine', .06] }[type];
     if (!set) return;
     o.type = set[3]; o.frequency.setValueAtTime(set[0], t); o.frequency.exponentialRampToValueAtTime(set[1], t + set[2]);
-    g.gain.setValueAtTime(set[4], t); g.gain.exponentialRampToValueAtTime(0.001, t + set[2]);
+    g.gain.setValueAtTime(set[4] * 1.6, t); g.gain.exponentialRampToValueAtTime(0.001, t + set[2]);
     o.start(t); o.stop(t + set[2] + .02);
   } catch (e) {}
 }
@@ -655,6 +684,12 @@ const UI = {
     document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { sfx('select'); this.show(b.dataset.go); }));
     document.getElementById('btn-fight').addEventListener('click', () => {
       if (!this.chosen) return;
+      if (isTouch) {
+        const el = document.documentElement;
+        const fs = el.requestFullscreen || el.webkitRequestFullscreen;
+        try { const r = fs && !document.fullscreenElement && fs.call(el, { navigationUI: 'hide' }); r && r.catch && r.catch(() => {}); } catch (e) {}
+        try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+      }
       this.show('fight'); game.startRun(this.chosen, this.difficulty);
     });
     document.getElementById('btn-pause').addEventListener('click', () => this.togglePause());
