@@ -629,6 +629,7 @@ const UI = {
   show(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.toggle('hidden', s.id !== 'screen-' + id));
     const inFight = id === 'fight';
+    document.body.classList.toggle('fighting', inFight);
     document.getElementById('pad').classList.toggle('hidden', !(inFight && isTouch));
     document.getElementById('btn-pause').classList.toggle('hidden', !inFight);
     if (id === 'board') this.fillBoard();
